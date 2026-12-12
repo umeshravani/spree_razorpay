@@ -62,6 +62,18 @@ module SpreeRazorpay
               external_data: (session.external_data || {}).merge('razorpay_payment_id' => payload['id'])
             )
           end
+          if action == :failed
+            return {
+              action: :failed,
+              payment_session: session,
+              metadata: {
+                'failure_kind' => failure_kind_for_razorpay_error(payload).to_s,
+                'reason' => payload['error_description'].presence || payload['error_reason'].presence || 'Payment failed by provider',
+                'reason_code' => payload['error_code'].presence || payload['error_reason'].presence,
+                'reference' => payload['id']
+              }.compact
+            }
+          end
           return { action: action, payment_session: session }
         end
 

@@ -47,6 +47,46 @@ module SpreeRazorpay
       'razorpay'
     end
 
+    def public_preference_keys
+      [:key_id]
+    end
+
+    def unattended_payments_supported?
+      false
+    end
+
+    FAILURE_KINDS_BY_REASON = {
+      'insufficient_funds' => :insufficient_funds,
+      'card_expired' => :expired_card,
+      'expired_card' => :expired_card,
+      'incorrect_cvv' => :incorrect_cvc,
+      'incorrect_pin' => :incorrect_pin,
+      'authentication_failed' => :authentication_failed,
+      '3ds_authentication_failed' => :authentication_failed,
+      'risk_check_failed' => :risk_rule,
+      'fraud_suspected' => :fraud_suspected,
+      'limit_exceeded' => :transaction_limit_exceeded,
+      'gateway_error' => :provider_error,
+      'server_error' => :provider_error
+    }.freeze
+
+    def failure_kind_for_razorpay_error(payload_or_error)
+      return :declined if payload_or_error.nil?
+
+      if payload_or_error.is_a?(Hash)
+        reason = (payload_or_error['error_reason'] || payload_or_error['error_code'] || '').to_s.downcase
+        return FAILURE_KINDS_BY_REASON[reason] || :declined
+      end
+
+      msg = payload_or_error.respond_to?(:message) ? payload_or_error.message.to_s.downcase : payload_or_error.to_s.downcase
+      return :insufficient_funds if msg.include?('insufficient')
+      return :expired_card if msg.include?('expired')
+      return :authentication_failed if msg.include?('signature') || msg.include?('authentication')
+      return :provider_error if msg.include?('timeout') || msg.include?('server') || msg.include?('gateway')
+
+      :declined
+    end
+
     def test_mode?
       preferred_key_id.to_s.start_with?('rzp_test_')
     end
@@ -306,8 +346,8 @@ module SpreeRazorpay
       Spree::PaymentResponse.new(true, nil, full_response.as_json, authorization: authorization)
     end
 
-    def failure(error = nil)
-      Spree::PaymentResponse.new(false, error)
+    def failure(error = nil, failure_kind: nil, reason_code: nil)
+      Spree::PaymentResponse.new(false, error, {}, failure_kind: failure_kind, reason_code: reason_code)
     end
 
     def protect_from_error

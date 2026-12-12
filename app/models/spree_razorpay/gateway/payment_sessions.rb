@@ -20,7 +20,7 @@ module SpreeRazorpay
         Spree::PaymentSessions::Razorpay
       end
 
-      def create_payment_session(order:, amount: nil, external_data: {})
+      def create_payment_session(order:, amount: nil, external_data: {}, save_for_unattended_payments: false)
         total = (amount.presence || order.total_minus_store_credits).to_d
         amount_in_paise = (total * 100).to_i
         raise Spree::Core::GatewayError, 'Amount must be greater than zero' if amount_in_paise <= 0
@@ -118,7 +118,14 @@ module SpreeRazorpay
 
         if razorpay_payment_id.blank? || razorpay_signature.blank?
           Rails.logger.warn("[SpreeRazorpay] Incomplete payment params for session #{payment_session.id}")
-          payment_session.fail if payment_session.can_fail?
+          if payment_session.can_fail?
+            payment_session.fail(
+              failure_kind: :authentication_failed,
+              reason: 'Incomplete Razorpay payment verification parameters',
+              reason_code: 'incomplete_payment_params',
+              reference: razorpay_payment_id.presence
+            )
+          end
           return payment_session
         end
 
@@ -130,7 +137,14 @@ module SpreeRazorpay
 
         unless ActiveSupport::SecurityUtils.secure_compare(generated_signature, razorpay_signature.to_s)
           Rails.logger.error("[SpreeRazorpay] Signature mismatch for session #{payment_session.id}")
-          payment_session.fail if payment_session.can_fail?
+          if payment_session.can_fail?
+            payment_session.fail(
+              failure_kind: :authentication_failed,
+              reason: 'Razorpay payment signature verification failed',
+              reason_code: 'invalid_signature',
+              reference: razorpay_payment_id
+            )
+          end
           return payment_session
         end
 
@@ -146,7 +160,13 @@ module SpreeRazorpay
         payment_session
       rescue StandardError => e
         Rails.logger.error("[SpreeRazorpay] Exception in complete_payment_session: #{e.class}: #{e.message}\n#{e.backtrace.first(5).join("\n")}")
-        payment_session.fail if payment_session.can_fail?
+        if payment_session.can_fail?
+          payment_session.fail(
+            failure_kind: failure_kind_for_razorpay_error(e),
+            reason: e.message,
+            reason_code: e.class.name
+          )
+        end
         payment_session
       end
     end
