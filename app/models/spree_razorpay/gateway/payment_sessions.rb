@@ -155,7 +155,8 @@ module SpreeRazorpay
           )
         )
 
-        payment_session.settle_payment!(captured: preferred_auto_capture)
+        should_capture = respond_to?(:auto_capture?) ? auto_capture? : preferred_auto_capture
+        payment_session.settle_payment!(captured: should_capture)
         payment_session.complete if payment_session.can_complete?
         payment_session
       rescue StandardError => e
